@@ -174,6 +174,16 @@ dialog{border-radius:24px}
 .js .reveal.in{opacity:1;translate:0}
 @media(max-width:560px){nav{border-radius:20px}.logo{width:100%}.hero{min-height:420px}.stats{gap:8px;font-size:12px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.js .reveal{opacity:1;translate:0}}
+.gate{width:min(92%,380px);padding:0}
+.gate::backdrop{background:#07070ff2;backdrop-filter:blur(14px)}
+.gate form{display:flex;flex-direction:column;gap:12px;text-align:center;padding:28px}
+.gate h2,.gate p{margin:0}
+.gate-icon{font-size:40px}
+.gate label{display:flex;flex-direction:column;gap:6px;text-align:left;font-weight:700}
+.gate input{width:100%;padding:13px;border:1px solid #8b8fa8;color:var(--ink)}
+.gate .gate-err{color:#ff6b81}
+.gate-err:empty{display:none}
+dialog[open]{animation:up .35s both}
 </style>
 </head>
 <body>
@@ -857,8 +867,23 @@ if (OWNER) {
   };
   const email = make('input', { type: 'email', placeholder: 'Email owner' });
   const pass = make('input', { type: 'password', placeholder: 'Password' });
-  const login = make('div', { className: 'controls' });
-  login.append(email, pass);
+  const gate = make('dialog', { className: 'gate' });
+  const err = make('p', { className: 'gate-err' });
+  err.setAttribute('role', 'alert');
+  const box = make('form', { className: 'detail-body' });
+  const enter = make('button', { type: 'submit', textContent: 'Masuk' });
+  const field = (text, el) => { const l = make('label', { textContent: text }); l.append(el); return l; };
+  email.required = pass.required = true;
+  email.autocomplete = 'username';
+  pass.autocomplete = 'current-password';
+  box.append(
+    make('div', { className: 'gate-icon', textContent: '🔒' }),
+    make('h2', { textContent: 'Login Owner' }),
+    make('p', { textContent: 'Masuk untuk mengelola PROJECT VERI.' }),
+    field('Email', email), field('Password', pass), err, enter,
+    make('button', { type: 'button', className: 'ghost', textContent: 'Batal', onclick: () => gate.close() })
+  );
+  gate.append(box);
   const token = () => sessionStorage.getItem('veri-token');
   const signIn = async () => {
     const r = await fetch(SB_URL + '/auth/v1/token?grant_type=password', {
@@ -871,7 +896,7 @@ if (OWNER) {
   };
   const saveCloud = async () => {
     try {
-      if (!token()) await signIn();
+      if (!token()) { dlg.close(); return gate.showModal(); }
       const data = { games: defaultGames, guides };
       const r = await fetch(SB_URL + '/rest/v1/site', {
         method: 'POST',
@@ -880,8 +905,9 @@ if (OWNER) {
       });
       if (!r.ok) {
         sessionStorage.removeItem('veri-token');
-        login.hidden = false;
-        throw new Error('Gagal menyimpan, login lagi atau cek policy');
+        dlg.close();
+        gate.showModal();
+        throw new Error('Sesi habis, login lagi lalu tekan Simpan');
       }
       localStorage.setItem('veri-remote', JSON.stringify(data));
       location.reload();
@@ -923,18 +949,35 @@ if (OWNER) {
     }, 'danger'),
     button('Tutup', () => dlg.close(), 'ghost')
   );
-  body.insertBefore(login, pick);
   pick.onchange = show;
-  bar.append(
-    button('Edit konten', () => {
+  const openEditor = () => {
+    if (CLOUD && !token()) return gate.showModal();
       pick.replaceChildren(...Object.entries(lists).flatMap(([type, list]) => [
         ...list.map((x, i) => new Option((type === 'games' ? 'Game: ' : 'Panduan: ') + x.title, type + ':' + i)),
         new Option(type === 'games' ? '+ Game baru' : '+ Panduan baru', type + ':' + list.length)
       ]));
       show();
-      login.hidden = !CLOUD || Boolean(token());
       dlg.showModal();
-    }),
+  };
+  box.onsubmit = async e => {
+    e.preventDefault();
+    err.textContent = '';
+    enter.disabled = true;
+    enter.textContent = 'Memeriksa…';
+    try {
+      await signIn();
+      pass.value = '';
+      gate.close();
+      openEditor();
+    } catch (x) {
+      err.textContent = x instanceof TypeError ? 'Tidak bisa terhubung, cek internet' : x.message;
+    }
+    enter.disabled = false;
+    enter.textContent = 'Masuk';
+  };
+  if (CLOUD) acts.append(button('Keluar', () => { sessionStorage.removeItem('veri-token'); dlg.close(); }, 'ghost'));
+  bar.append(
+    button('Edit konten', () => openEditor()),
     button('Download index.html', () => {
       const json = JSON.stringify({ games: defaultGames, guides }).replace(/</g, '\\u003c');
       const html = SOURCE.replace(/(<script type="application\/json" id="siteData">)[\s\S]*?(<\/script>)/, (m, a, b) => a + json + b);
@@ -943,7 +986,8 @@ if (OWNER) {
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     })
   );
-  document.body.append(dlg, bar);
+  document.body.append(dlg, gate, bar);
+  if (CLOUD && !token()) gate.showModal();
 }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
